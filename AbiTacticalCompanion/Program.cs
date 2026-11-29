@@ -1,12 +1,15 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.IO.Compression;
 using System.Media;
 using System.Runtime.InteropServices;
 using System.Speech.Synthesis;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Downloader;
 using NAudio.Wave;
 using PiperSharp;
 
@@ -15,7 +18,9 @@ namespace OmaComms;
 internal static class AppInfo
 {
     public const string AppName = "OmaComms";
-    public const string Version = "v1.0.0.0";
+    public const string Version = "v1.0.0.1";
+
+    public const string Developer = "Tinbite Solomon / omaops \n  https://github.com/omaops";
     public static string NameAndVersion => $"{AppName} {Version}";
 }
 
@@ -144,6 +149,128 @@ internal static class UiTheme
 
         IntPtr hIcon = bmp.GetHicon();
         return Icon.FromHandle(hIcon);
+    }
+}
+
+internal sealed record DownloadProgressInfo(int Percent, string StatusText);
+
+internal static class PiperReleaseDownloader
+{
+    private const string WindowsPiperZipUrl =
+        "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip";
+
+    public static async Task DownloadAndExtractWindowsPiperAsync(
+        string destinationRootDir,
+        IProgress<DownloadProgressInfo>? progress,
+        CancellationToken cancellationToken = default)
+    {
+        Directory.CreateDirectory(destinationRootDir);
+
+        string tempZipPath = Path.Combine(Path.GetTempPath(), $"piper_windows_amd64_{Guid.NewGuid():N}.zip");
+        string extractStageDir = Path.Combine(Path.GetTempPath(), $"piper_extract_{Guid.NewGuid():N}");
+
+        try
+        {
+            var downloadConfig = new DownloadConfiguration
+            {
+                ChunkCount = 4,
+                ParallelDownload = true,
+                ParallelCount = 4,
+                BufferBlockSize = 8192,
+                EnableAutoResumeDownload = true,
+                MaxTryAgainOnFailure = 4,
+                RequestConfiguration = new RequestConfiguration
+                {
+                    UserAgent = $"{AppInfo.AppName}/{AppInfo.Version} (+https://github.com/rhasspy/piper)"
+                }
+            };
+
+            using var downloadService = new DownloadService(downloadConfig);
+
+            long lastReportedBytes = -1;
+            downloadService.DownloadProgressChanged += (_, e) =>
+            {
+                if (cancellationToken.IsCancellationRequested)
+                    return;
+
+                if (Math.Abs(e.ReceivedBytesSize - lastReportedBytes) < 32768 && e.ReceivedBytesSize < e.TotalBytesToReceive)
+                    return;
+
+                lastReportedBytes = e.ReceivedBytesSize;
+
+                double mbReceived = e.ReceivedBytesSize / (1024.0 * 1024.0);
+                if (e.TotalBytesToReceive > 0)
+                {
+                    // Reserve 0..85% for downloading and 85..100% for extracting
+                    double ratio = Math.Clamp((double)e.ReceivedBytesSize / e.TotalBytesToReceive, 0.0, 1.0);
+                    int scaledPercent = Math.Clamp((int)Math.Round(ratio * 85.0), 0, 85);
+                    double mbTotal = e.TotalBytesToReceive / (1024.0 * 1024.0);
+                    progress?.Report(new DownloadProgressInfo(
+                        scaledPercent,
+                        $"DOWNLOADING PIPER ({mbReceived:0.1}/{mbTotal:0.1} MB) — {scaledPercent}%"));
+                }
+                else
+                {
+                    progress?.Report(new DownloadProgressInfo(
+                        25,
+                        $"DOWNLOADING PIPER ({mbReceived:0.1} MB)..."));
+                }
+            };
+
+            await downloadService.DownloadFileTaskAsync(WindowsPiperZipUrl, tempZipPath, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var fileInfo = new FileInfo(tempZipPath);
+            if (!fileInfo.Exists || fileInfo.Length < 1024)
+                throw new InvalidDataException("Downloaded Piper archive is missing or empty.");
+
+            progress?.Report(new DownloadProgressInfo(86, "EXTRACTING PIPER ARCHIVE... 86%"));
+
+            Directory.CreateDirectory(extractStageDir);
+            ZipFile.ExtractToDirectory(tempZipPath, extractStageDir, overwriteFiles: true);
+
+            // piper_windows_amd64.zip typically contains a top-level "piper" folder; locate piper.exe
+            string? extractedPiperExe = Directory
+                .GetFiles(extractStageDir, "piper.exe", SearchOption.AllDirectories)
+                .FirstOrDefault()
+                ?? throw new FileNotFoundException("Extracted archive did not contain piper.exe.");
+
+            string sourceFolder = Path.GetDirectoryName(extractedPiperExe)!;
+            string targetPiperDir = Path.Combine(destinationRootDir, "piper");
+            Directory.CreateDirectory(targetPiperDir);
+
+            string[] allFiles = Directory.GetFiles(sourceFolder, "*", SearchOption.AllDirectories);
+            int totalFiles = Math.Max(1, allFiles.Length);
+
+            for (int i = 0; i < allFiles.Length; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                string srcFile = allFiles[i];
+                string relPath = Path.GetRelativePath(sourceFolder, srcFile);
+                string dstFile = Path.Combine(targetPiperDir, relPath);
+                string? dstParent = Path.GetDirectoryName(dstFile);
+                if (!string.IsNullOrEmpty(dstParent))
+                    Directory.CreateDirectory(dstParent);
+
+                File.Copy(srcFile, dstFile, overwrite: true);
+
+                int extractPct = 86 + (int)Math.Round(((i + 1.0) / totalFiles) * 14.0);
+                progress?.Report(new DownloadProgressInfo(
+                    Math.Clamp(extractPct, 86, 100),
+                    $"INSTALLING PIPER FILES... {Math.Clamp(extractPct, 86, 100)}%"));
+            }
+
+            if (!File.Exists(Path.Combine(targetPiperDir, "piper.exe")))
+                throw new FileNotFoundException("piper.exe missing after installation.");
+
+            progress?.Report(new DownloadProgressInfo(100, "PIPER READY — 100%"));
+        }
+        finally
+        {
+            try { if (File.Exists(tempZipPath)) File.Delete(tempZipPath); } catch { }
+            try { if (Directory.Exists(extractStageDir)) Directory.Delete(extractStageDir, recursive: true); } catch { }
+        }
     }
 }
 
@@ -416,7 +543,7 @@ internal static class GameProfileCatalog
                 Rules for spoken comms:
                 - Keep replies terse, professional, and under 28 words (1 to 2 short sentences).
                 - Output plain spoken words only. No asterisks, bullet points, emojis, or markdown.
-                - Answer what was asked or reported first, then give the single highest-value tactical read on screen: unsearched thresholds or open angles, suspect compliance vs. lethal threat cues, civilian safety, squad health, or remaining objectives.
+                - Answer what was asked or reported first, then give the single highest-value read on screen: unsearched thresholds or open angles, suspect compliance vs. lethal threat cues, civilian safety, squad health, or remaining objectives.
                 - Match the room tempo: measured and methodical during stacks and mirror checks, sharp and urgent during active engagements or traps.
                 - Do not repeat the player's words back to them.
                 """
@@ -808,6 +935,110 @@ internal sealed class ApiKeyDialog : Form
         var outer = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12) };
         outer.Controls.Add(card);
         Controls.Add(outer);
+    }
+}
+
+internal sealed class AboutDialog : Form
+{
+    public AboutDialog()
+    {
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        Text = $"About {AppInfo.AppName}";
+        StartPosition = FormStartPosition.CenterParent;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        BackColor = UiTheme.WindowBg;
+        ForeColor = UiTheme.TextPrimary;
+
+        const int outerPad = 12;
+        const int cardPad = 18;
+        const int innerWidth = 410;
+
+        var card = UiTheme.MakeCard(new Padding(cardPad));
+        card.Dock = DockStyle.Fill;
+
+        var titleLabel = new Label
+        {
+            Text = AppInfo.NameAndVersion,
+            Dock = DockStyle.Top,
+            Height = 30,
+            Font = UiTheme.FontTitle,
+            ForeColor = UiTheme.TextPrimary
+        };
+
+        var devHeader = new Label
+        {
+            Text = "DEVELOPED BY",
+            Dock = DockStyle.Top,
+            Height = 22,
+            Font = UiTheme.FontSection,
+            ForeColor = UiTheme.AccentPrimarySoft
+        };
+
+        string devText = AppInfo.Developer.Trim();
+        int measuredTextHeight = TextRenderer.MeasureText(
+            devText,
+            UiTheme.FontBodyBold,
+            new Size(innerWidth, int.MaxValue),
+            TextFormatFlags.WordBreak
+        ).Height;
+
+        var devName = new Label
+        {
+            Text = devText,
+            Dock = DockStyle.Fill,
+            Font = UiTheme.FontBodyBold,
+            ForeColor = UiTheme.TextSecondary,
+            TextAlign = ContentAlignment.TopLeft
+        };
+
+        var closeBtn = UiTheme.MakeButton("Close", UiTheme.AccentPrimary, Color.White);
+        closeBtn.Width = 90;
+        closeBtn.Height = 32;
+        closeBtn.Click += (_, _) => Close();
+        AcceptButton = closeBtn;
+        CancelButton = closeBtn;
+
+        var btnPanel = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 38,
+            FlowDirection = FlowDirection.RightToLeft,
+            WrapContents = false
+        };
+        btnPanel.Controls.Add(closeBtn);
+
+        var midPanel = new Panel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(0, 6, 0, 10)
+        };
+        midPanel.Controls.Add(devName);
+
+        // Add in reverse DockStyle.Top order so title stays on top and devHeader sits right below it
+        card.Controls.Add(midPanel);
+        card.Controls.Add(devHeader);
+        card.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 6 });
+        card.Controls.Add(titleLabel);
+        card.Controls.Add(btnPanel);
+
+        var outer = new Panel { Dock = DockStyle.Fill, Padding = new Padding(outerPad) };
+        outer.Controls.Add(card);
+        Controls.Add(outer);
+
+        int contentHeight =
+            30 + // titleLabel
+            6 +  // spacer
+            22 + // devHeader
+            16 + // midPanel vertical padding
+            Math.Max(28, measuredTextHeight + 8) +
+            38 + // btnPanel
+            (cardPad * 2) +
+            (outerPad * 2);
+
+        ClientSize = new Size(innerWidth + (cardPad * 2) + (outerPad * 2), contentHeight);
     }
 }
 
@@ -1279,7 +1510,7 @@ public class DeviceSelectorForm : Form
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         UpdatedSettings = initialSettings;
 
-        Text = $"{AppInfo.NameAndVersion} · Hardware & Session Setup";
+        Text = $"{AppInfo.NameAndVersion} · Session Setup";
         ClientSize = new Size(580, 710);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -1497,11 +1728,19 @@ public class DeviceSelectorForm : Form
         };
         var versionLabel = new Label
         {
-            Text = $"{AppInfo.AppName} · {AppInfo.Version}",
+            Text = $"About  ·  {AppInfo.AppName} {AppInfo.Version}",
             Dock = DockStyle.Right,
             AutoSize = true,
+            Cursor = Cursors.Hand,
             Font = UiTheme.FontSmall,
             ForeColor = UiTheme.TextMuted
+        };
+        versionLabel.MouseEnter += (_, _) => versionLabel.ForeColor = UiTheme.AccentPrimarySoft;
+        versionLabel.MouseLeave += (_, _) => versionLabel.ForeColor = UiTheme.TextMuted;
+        versionLabel.Click += (_, _) =>
+        {
+            using var about = new AboutDialog();
+            about.ShowDialog(this);
         };
         versionFooterBar.Controls.Add(versionLabel);
 
@@ -2219,6 +2458,7 @@ public class CommsWindowForm : Form
 {
     private const int MaxHistoryTurns = 6;
     private const string ModelId = "gemini-3.5-flash-lite";
+    private const string ArenaBreakoutGameId = "arena_breakout_infinite";
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
@@ -2275,6 +2515,8 @@ public class CommsWindowForm : Form
     private readonly Button _trayMinBtn;
     private readonly TrackBar _volumeSlider = new();
     private readonly Label _volumeLabel = new();
+    private readonly Panel _mapsCard;
+    private readonly Panel _mapsSpacer;
 
     private string? _piperExePath;
     private string? _piperWorkingDir;
@@ -2429,6 +2671,7 @@ public class CommsWindowForm : Form
                 _activeGameProfile = profile;
                 _settings.SelectedGameId = profile.Id;
                 AppSettingsStore.Save(_settings);
+                UpdateMapsVisibility();
 
                 if (_isGameMode && !_isRecording && !_isBusy)
                     _statusLabel.Text = GetStandbyStatusText();
@@ -2565,6 +2808,7 @@ public class CommsWindowForm : Form
         _listenBanner.Controls.Add(_micLevelBar);
 
         // Footer Bar with Version Area
+        // Footer Bar with Version Area
         var footerBar = new Panel
         {
             Dock = DockStyle.Bottom,
@@ -2577,16 +2821,26 @@ public class CommsWindowForm : Form
             using var pen = new Pen(UiTheme.BorderSubtle, 1);
             e.Graphics.DrawLine(pen, 0, 0, footerBar.Width, 0);
         };
-        var footerVersionLabel = new Label
+
+        var commsFooterAboutLabel = new Label
         {
-            Text = $"{AppInfo.AppName} · {AppInfo.Version}",
+            Text = $"About  ·  {AppInfo.AppName} {AppInfo.Version}",
             Dock = DockStyle.Right,
             AutoSize = true,
+            Cursor = Cursors.Hand,
             TextAlign = ContentAlignment.MiddleRight,
             Font = UiTheme.FontSmall,
             ForeColor = UiTheme.TextMuted
         };
-        footerBar.Controls.Add(footerVersionLabel);
+        commsFooterAboutLabel.MouseEnter += (_, _) => commsFooterAboutLabel.ForeColor = UiTheme.AccentPrimarySoft;
+        commsFooterAboutLabel.MouseLeave += (_, _) => commsFooterAboutLabel.ForeColor = UiTheme.TextMuted;
+        commsFooterAboutLabel.Click += (_, _) =>
+        {
+            using var about = new AboutDialog();
+            about.ShowDialog(this);
+        };
+
+        footerBar.Controls.Add(commsFooterAboutLabel);
 
         // Main Workspace Body
         var bodyContainer = new Panel
@@ -2596,10 +2850,10 @@ public class CommsWindowForm : Form
             Padding = new Padding(16, 14, 16, 14)
         };
 
-        // Reference Maps Card (Clean 4x2 Grid)
-        var mapsCard = UiTheme.MakeCard(new Padding(14, 10, 14, 12));
-        mapsCard.Dock = DockStyle.Top;
-        mapsCard.Height = 132;
+        // Reference Maps Card (Clean 4x2 Grid — Arena Breakout: Infinite only)
+        _mapsCard = UiTheme.MakeCard(new Padding(14, 10, 14, 12));
+        _mapsCard.Dock = DockStyle.Top;
+        _mapsCard.Height = 132;
 
         var mapsHeader = new Label
         {
@@ -2640,8 +2894,8 @@ public class CommsWindowForm : Form
             mapGrid.Controls.Add(btn, col, row);
         }
 
-        mapsCard.Controls.Add(mapGrid);
-        mapsCard.Controls.Add(mapsHeader);
+        _mapsCard.Controls.Add(mapGrid);
+        _mapsCard.Controls.Add(mapsHeader);
 
         // Comms Log Card
         var commsCard = UiTheme.MakeCard(new Padding(14, 10, 14, 14));
@@ -2676,9 +2930,13 @@ public class CommsWindowForm : Form
         commsCard.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 6 });
         commsCard.Controls.Add(commsHeader);
 
+        _mapsSpacer = new Panel { Dock = DockStyle.Top, Height = 12 };
+
+        bodyContainer.Controls.Add(_mapsCard);
+        bodyContainer.Controls.Add(_mapsSpacer);
         bodyContainer.Controls.Add(commsCard);
-        bodyContainer.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 12 });
-        bodyContainer.Controls.Add(mapsCard);
+
+        UpdateMapsVisibility();
 
         Controls.Add(bodyContainer);
         Controls.Add(footerBar);
@@ -2701,6 +2959,16 @@ public class CommsWindowForm : Form
             _pollTimer.Start();
             await InitializePiperAsync();
         };
+    }
+
+    private bool ShouldShowArenaMaps() =>
+        _isGameMode && string.Equals(_activeGameProfile.Id, ArenaBreakoutGameId, StringComparison.OrdinalIgnoreCase);
+
+    private void UpdateMapsVisibility()
+    {
+        bool show = ShouldShowArenaMaps();
+        _mapsCard.Visible = show;
+        _mapsSpacer.Visible = show;
     }
 
     // Intercept the PTT key when the form has focus so Windows doesn't play the default system beep
@@ -2731,6 +2999,7 @@ public class CommsWindowForm : Form
         AppSettingsStore.Save(_settings);
 
         RefreshModeUi();
+        UpdateMapsVisibility();
 
         if (!string.IsNullOrEmpty(_piperExePath))
         {
@@ -2858,6 +3127,9 @@ public class CommsWindowForm : Form
 
     private void OpenMapViewer(MapDefinition map)
     {
+        if (!ShouldShowArenaMaps())
+            return;
+
         Directory.CreateDirectory(_mapsFolderPath);
 
         string? foundPath = map.CandidateFileNames
@@ -2992,12 +3264,24 @@ public class CommsWindowForm : Form
             string? piperExe = FindPiperExecutable(baseDir);
             if (piperExe == null)
             {
-                await RunWithProgressAsync(
-                    "DOWNLOADING PIPER ENGINE",
-                    () => PiperDownloader.DownloadPiper().ExtractPiper(baseDir));
+                _downloadProgressBar.Visible = true;
+                _downloadProgressBar.Value = 0;
+                _statusLabel.Text = "PREPARING PIPER DOWNLOAD... 0%";
+
+                var progress = new Progress<DownloadProgressInfo>(info =>
+                {
+                    if (IsDisposed || !IsHandleCreated) return;
+                    _downloadProgressBar.Visible = true;
+                    _downloadProgressBar.Value = Math.Clamp(info.Percent, 0, 100);
+                    _statusLabel.Text = info.StatusText;
+                });
+
+                await PiperReleaseDownloader.DownloadAndExtractWindowsPiperAsync(baseDir, progress);
+                await Task.Delay(250);
+                _downloadProgressBar.Visible = false;
 
                 piperExe = FindPiperExecutable(baseDir)
-                    ?? throw new FileNotFoundException("Piper engine downloaded, but piper.exe could not be located.");
+                    ?? throw new FileNotFoundException("Piper downloaded, but piper.exe could not be located.");
             }
 
             string piperWorkingDir = Path.GetDirectoryName(piperExe) ?? piperDir;
@@ -3025,75 +3309,6 @@ public class CommsWindowForm : Form
             _piperConfigJsonPath = null;
             _statusLabel.Text = $"PIPER FALLBACK (SAPI): {ex.Message}";
             _outputBox.Text += $"\n\n[Piper Diagnostic]: {ex.Message}";
-        }
-    }
-
-    private async Task RunWithProgressAsync(string stageLabel, Func<Task> workFactory)
-    {
-        _downloadProgressBar.Visible = true;
-        _downloadProgressBar.Value = 2;
-        _statusLabel.Text = $"{stageLabel}... 2%";
-
-        using var cts = new CancellationTokenSource();
-        Task workTask = workFactory();
-
-        var tickerTask = Task.Run(async () =>
-        {
-            int current = 2;
-            while (!cts.Token.IsCancellationRequested)
-            {
-                try
-                {
-                    await Task.Delay(180, cts.Token);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-
-                int step = current < 45 ? 4 : current < 75 ? 2 : 1;
-                current = Math.Min(92, current + step);
-
-                if (!IsDisposed && IsHandleCreated)
-                {
-                    try
-                    {
-                        BeginInvoke(() =>
-                        {
-                            if (IsDisposed || !_downloadProgressBar.Visible) return;
-                            _downloadProgressBar.Value = current;
-                            _statusLabel.Text = $"{stageLabel}... {current}%";
-                        });
-                    }
-                    catch (ObjectDisposedException)
-                    {
-                        break;
-                    }
-                    catch (InvalidOperationException)
-                    {
-                        break;
-                    }
-                }
-            }
-        }, cts.Token);
-
-        try
-        {
-            await workTask;
-            cts.Cancel();
-            await tickerTask;
-
-            _downloadProgressBar.Value = 100;
-            _statusLabel.Text = $"{stageLabel}... 100%";
-            await Task.Delay(250);
-            _downloadProgressBar.Visible = false;
-        }
-        catch
-        {
-            cts.Cancel();
-            try { await tickerTask; } catch { }
-            _downloadProgressBar.Visible = false;
-            throw;
         }
     }
 

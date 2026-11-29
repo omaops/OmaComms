@@ -18,6 +18,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Downloader" Version="7.1.0" />
     <PackageReference Include="NAudio" Version="3.3.0" />
     <PackageReference Include="PiperSharp" Version="1.0.7" />
     <PackageReference Include="System.Speech" Version="11.0.0" />
