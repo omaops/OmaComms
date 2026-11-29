@@ -2,5 +2,5 @@
   <Folder Name="/Solution Items/">
     <File Path="THIRD-PARTY-NOTICES.txt" />
   </Folder>
-  <Project Path="AbiTacticalCompanion/AbiTacticalCompanion.csproj" />
+  <Project Path="OmaComms/OmaComms.csproj" />
 </Solution>
