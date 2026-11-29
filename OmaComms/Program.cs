@@ -68,18 +68,14 @@ internal static class UiTheme
     public static readonly Color InputBg = Color.FromArgb(18, 15, 19);
     public static readonly Color BorderSubtle = Color.FromArgb(56, 44, 52);
     public static readonly Color BorderAccent = Color.FromArgb(84, 56, 66);
-
     public static readonly Color TextPrimary = Color.FromArgb(242, 238, 240);
     public static readonly Color TextSecondary = Color.FromArgb(182, 168, 174);
     public static readonly Color TextMuted = Color.FromArgb(132, 118, 124);
-
-    // Primary Red Theme Palette (matching application icon)
     public static readonly Color AccentPrimary = Color.FromArgb(220, 38, 38);
     public static readonly Color AccentPrimarySoft = Color.FromArgb(248, 113, 113);
     public static readonly Color AccentBlue = Color.FromArgb(59, 130, 246);
     public static readonly Color AccentAmber = Color.FromArgb(245, 158, 11);
     public static readonly Color AccentCrimson = Color.FromArgb(185, 28, 28);
-
     public static readonly Font FontTitle = new("Segoe UI", 12.5f, FontStyle.Bold);
     public static readonly Font FontSection = new("Segoe UI", 8.5f, FontStyle.Bold);
     public static readonly Font FontBody = new("Segoe UI", 9.5f, FontStyle.Regular);
@@ -87,7 +83,6 @@ internal static class UiTheme
     public static readonly Font FontSmall = new("Segoe UI", 8.5f, FontStyle.Regular);
     public static readonly Font FontSmallBold = new("Segoe UI", 8.5f, FontStyle.Bold);
     public static readonly Font FontMono = new("Cascadia Code", 9f, FontStyle.Regular);
-
     public static Button MakeButton(string text, Color bgColor, Color fgColor, Font? font = null, Color? borderColor = null)
     {
         var btn = new Button
@@ -152,8 +147,9 @@ internal static class UiTheme
     }
 }
 
-internal sealed record DownloadProgressInfo(int Percent, string StatusText);
 
+
+internal sealed record DownloadProgressInfo(int Percent, string StatusText);
 internal static class PiperReleaseDownloader
 {
     private const string WindowsPiperZipUrl =
@@ -201,7 +197,7 @@ internal static class PiperReleaseDownloader
                 double mbReceived = e.ReceivedBytesSize / (1024.0 * 1024.0);
                 if (e.TotalBytesToReceive > 0)
                 {
-                    // Reserve 0..85% for downloading and 85..100% for extracting
+                    
                     double ratio = Math.Clamp((double)e.ReceivedBytesSize / e.TotalBytesToReceive, 0.0, 1.0);
                     int scaledPercent = Math.Clamp((int)Math.Round(ratio * 85.0), 0, 85);
                     double mbTotal = e.TotalBytesToReceive / (1024.0 * 1024.0);
@@ -216,7 +212,6 @@ internal static class PiperReleaseDownloader
                         $"DOWNLOADING PIPER ({mbReceived:0.1} MB)..."));
                 }
             };
-
             await downloadService.DownloadFileTaskAsync(WindowsPiperZipUrl, tempZipPath, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -229,7 +224,6 @@ internal static class PiperReleaseDownloader
             Directory.CreateDirectory(extractStageDir);
             ZipFile.ExtractToDirectory(tempZipPath, extractStageDir, overwriteFiles: true);
 
-            // piper_windows_amd64.zip typically contains a top-level "piper" folder; locate piper.exe
             string? extractedPiperExe = Directory
                 .GetFiles(extractStageDir, "piper.exe", SearchOption.AllDirectories)
                 .FirstOrDefault()
@@ -776,7 +770,6 @@ internal static class GameProfileCatalog
                 """
         )
     ];
-
     public static IReadOnlyList<GameProfile> Profiles { get; } =
         UnsortedProfiles.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToArray();
 
@@ -1017,7 +1010,7 @@ internal sealed class AboutDialog : Form
         };
         midPanel.Controls.Add(devName);
 
-        // Add in reverse DockStyle.Top order so title stays on top and devHeader sits right below it
+       
         card.Controls.Add(midPanel);
         card.Controls.Add(devHeader);
         card.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 6 });
@@ -1029,12 +1022,12 @@ internal sealed class AboutDialog : Form
         Controls.Add(outer);
 
         int contentHeight =
-            30 + // titleLabel
-            6 +  // spacer
-            22 + // devHeader
-            16 + // midPanel vertical padding
+            30 + 
+            6 +  
+            22 + 
+            16 + // vert-padding
             Math.Max(28, measuredTextHeight + 8) +
-            38 + // btnPanel
+            38 +
             (cardPad * 2) +
             (outerPad * 2);
 
@@ -1592,7 +1585,7 @@ public class DeviceSelectorForm : Form
             _pttBox.SelectedIndex = 0;
         }
 
-        // Top Header
+        
         var titleHeader = new Panel
         {
             Dock = DockStyle.Top,
@@ -1617,7 +1610,7 @@ public class DeviceSelectorForm : Form
         titleHeader.Controls.Add(subLbl);
         titleHeader.Controls.Add(titleLbl);
 
-        // Card 1: Hardware Routing
+        
         var hwCard = UiTheme.MakeCard(new Padding(16));
         hwCard.Dock = DockStyle.Top;
         hwCard.Height = 236;
@@ -1646,7 +1639,7 @@ public class DeviceSelectorForm : Form
         hwGrid.Controls.Add(_speakerBox, 0, 6);
         hwCard.Controls.Add(hwGrid);
 
-        // Card 2: Voice & Controls
+        
         var voiceCard = UiTheme.MakeCard(new Padding(16));
         voiceCard.Dock = DockStyle.Top;
         voiceCard.Height = 178;
@@ -1681,7 +1674,7 @@ public class DeviceSelectorForm : Form
         voiceGrid.Controls.Add(pttRowPanel, 0, 4);
         voiceCard.Controls.Add(voiceGrid);
 
-        // Card 3: API Key
+        
         var apiCard = UiTheme.MakeCard(new Padding(16));
         apiCard.Dock = DockStyle.Top;
         apiCard.Height = 96;
@@ -1713,7 +1706,7 @@ public class DeviceSelectorForm : Form
         apiGrid.Controls.Add(apiRowPanel, 0, 1);
         apiCard.Controls.Add(apiGrid);
 
-        // Footer Start Button + Small Version Area
+        
         var footerPanel = new Panel
         {
             Dock = DockStyle.Bottom,
@@ -2291,7 +2284,7 @@ internal sealed class SelectedSpeakerPlayer : IDisposable
 
     public void PlayRadioTick(bool micOpened)
     {
-        float gain = Volatile.Read(ref _volume01) * 0.45f; // subtle, non-intrusive level
+        float gain = Volatile.Read(ref _volume01) * 0.45f;
         if (gain <= 0.005f)
             return;
 
@@ -2315,7 +2308,7 @@ internal sealed class SelectedSpeakerPlayer : IDisposable
         for (int i = 0; i < sampleCount; i++)
         {
             double t = (double)i / sampleRate;
-            double env = Math.Exp(-t * 160.0); // crisp percussive click decay
+            double env = Math.Exp(-t * 160.0);
             double val = Math.Sin(2.0 * Math.PI * freq * t) * env * 14000.0;
             short s = (short)Math.Clamp(val, short.MinValue, short.MaxValue);
             pcm[i * 2] = (byte)(s & 0xFF);
@@ -2570,7 +2563,7 @@ public class CommsWindowForm : Form
             _secondaryScreen.WorkingArea.Top + 24
         );
 
-        // System Tray
+        // min to system tray
         _trayMenu = new ContextMenuStrip
         {
             BackColor = UiTheme.CardBg,
@@ -2597,7 +2590,7 @@ public class CommsWindowForm : Form
                 RestoreFromTray();
         };
 
-        // Two-Row Top Toolbar
+       
         var headerContainer = new Panel
         {
             Dock = DockStyle.Top,
@@ -2611,7 +2604,7 @@ public class CommsWindowForm : Form
             e.Graphics.DrawLine(pen, 0, headerContainer.Height - 1, headerContainer.Width, headerContainer.Height - 1);
         };
 
-        // Row 1: Navigation, PTT pill, Mode toggle, and wide Game Profile Dropdown
+        
         var topToolbarRow = new Panel
         {
             Dock = DockStyle.Top,
@@ -2693,7 +2686,7 @@ public class CommsWindowForm : Form
         topToolbarRow.Controls.Add(new Panel { Dock = DockStyle.Left, Width = 8 });
         topToolbarRow.Controls.Add(_backBtn);
 
-        // Row 2: Session Controls & Audio Output Volume
+        
         var bottomToolbarRow = new Panel
         {
             Dock = DockStyle.Bottom,
@@ -2762,7 +2755,7 @@ public class CommsWindowForm : Form
 
         RefreshModeUi();
 
-        // Status Strip
+        
         var statusStrip = new Panel
         {
             Dock = DockStyle.Top,
@@ -2777,7 +2770,7 @@ public class CommsWindowForm : Form
         _statusLabel.Text = "INITIALIZING LOCAL VOICE ENGINE...";
         statusStrip.Controls.Add(_statusLabel);
 
-        // Progress & Live Recording Banners
+        
         _downloadProgressBar.Dock = DockStyle.Top;
         _downloadProgressBar.Height = 10;
         _downloadProgressBar.Minimum = 0;
@@ -2807,8 +2800,7 @@ public class CommsWindowForm : Form
         _listenBanner.Controls.Add(_listenLabel);
         _listenBanner.Controls.Add(_micLevelBar);
 
-        // Footer Bar with Version Area
-        // Footer Bar with Version Area
+       
         var footerBar = new Panel
         {
             Dock = DockStyle.Bottom,
@@ -2842,7 +2834,7 @@ public class CommsWindowForm : Form
 
         footerBar.Controls.Add(commsFooterAboutLabel);
 
-        // Main Workspace Body
+        
         var bodyContainer = new Panel
         {
             Dock = DockStyle.Fill,
@@ -2850,7 +2842,7 @@ public class CommsWindowForm : Form
             Padding = new Padding(16, 14, 16, 14)
         };
 
-        // Reference Maps Card (Clean 4x2 Grid — Arena Breakout: Infinite only)
+        
         _mapsCard = UiTheme.MakeCard(new Padding(14, 10, 14, 12));
         _mapsCard.Dock = DockStyle.Top;
         _mapsCard.Height = 132;
@@ -2897,7 +2889,7 @@ public class CommsWindowForm : Form
         _mapsCard.Controls.Add(mapGrid);
         _mapsCard.Controls.Add(mapsHeader);
 
-        // Comms Log Card
+        
         var commsCard = UiTheme.MakeCard(new Padding(14, 10, 14, 14));
         commsCard.Dock = DockStyle.Fill;
 
@@ -2971,7 +2963,7 @@ public class CommsWindowForm : Form
         _mapsSpacer.Visible = show;
     }
 
-    // Intercept the PTT key when the form has focus so Windows doesn't play the default system beep
+    
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (_ptt.Kind == PttInputKind.Keyboard && _ptt.VirtualKeyCode != 0)
