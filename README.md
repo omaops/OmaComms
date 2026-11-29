@@ -4,6 +4,8 @@
 
 It supports both **General AI Mode** (for everyday desktop help, productivity, troubleshooting, and second-screen Q&A) and **Game Mode** (with tailored profiles for tactical shooters, extraction games, sims, MOBAs, and more).
 
+What began as a half-day project has grown into this. While not entirely built on the fly, I used AI assistance along the way.
+
 ---
 
 ## Key Features
