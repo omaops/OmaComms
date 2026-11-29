@@ -1,3 +1,4 @@
+![App Screenshot](assets/icon.png)
 # OmaComms
 
 **OmaComms** is a non-intrusive, push-to-talk (PTT) desktop AI voice and screen assistant for Windows. By pressing a single hotkey or mouse button, OmaComms captures your active display and voice question, sends them to Google Gemini, and speaks the answer back through your chosen headset or speakers using offline neural text-to-speech.
